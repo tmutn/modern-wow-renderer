@@ -16,8 +16,9 @@ def main():
     root = Path(__file__).resolve().parents[2]
     tools = root / 'tools/EnvironmentDatabaseBuilder'
     research = root / 'build/client-research'
-    dll = root / 'build/Release/d3d9.dll'
-    if not dll.is_file():
+    dll = root / 'build/Release/ModernWoWRenderer.dll'
+    loader = root / 'build/Release/version.dll'
+    if not dll.is_file() or not loader.is_file():
         raise ValueError('Build Release Win32 first')
     subprocess.run([sys.executable, str(tools/'inspect_client.py'), str(args.client/'Ascension.exe'), '--output', str(research)], check=True)
     inspection = json.loads((research/'client-inspection.json').read_text())
@@ -27,7 +28,8 @@ def main():
     subprocess.run([sys.executable, str(tools/'build_database.py'), str(args.client), '--diagnostic-archive', str(archive), '--output', str(research/'areas.txt')], check=True)
     destination = root / 'build/Ascension-environment-diagnostic'
     (destination/'data').mkdir(parents=True,exist_ok=True)
-    shutil.copy2(dll,destination/'d3d9.dll')
+    shutil.copy2(dll,destination/'ModernWoWRenderer.dll')
+    shutil.copy2(loader,destination/'version.dll')
     for name in ('areas.txt','areas.metadata.json','areas.demo.ini'):
         shutil.copy2(research/name,destination/'data'/name)
     settings = (root/'EnvironmentProfiles.ini').read_text(encoding='utf-8')
@@ -46,7 +48,7 @@ def main():
         'Location RVAs are exact-hash offline candidates, not in-world verified.\n'
         'The database is from one explicitly selected custom archive, not verified loader priority.\n'
         'Automatic environment changes are locked by both verification gates.\n'
-        'For a future manual test: close the game, back up its d3d9.dll and any existing EnvironmentProfiles.ini/data/areas.txt, then copy the package DLL, EnvironmentProfiles.ini and data folder next to Ascension.exe.\n'
+        'For a future manual test: close the game, leave its d3d9.dll in place, back up any existing EnvironmentProfiles.ini/data/areas.txt, then copy version.dll, ModernWoWRenderer.dll, EnvironmentProfiles.ini and the data folder next to Ascension.exe. Remove any other version.dll mod first.\n'
         'Keep the existing GraphicsEffects.ini and ModernWoWRenderer.ini.\n'
         'F7 shows location, validation and base settings; All settings are visible in three columns without scrolling or pages. F12 reloads both configurations.\n'
         'Do not mark verification complete until the checks in REPORT-RU.md have actually passed.\n',encoding='utf-8')

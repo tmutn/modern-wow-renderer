@@ -72,9 +72,10 @@ struct Settings
 struct Vertex { float x, y, z, rhw; D3DCOLOR color; };
 constexpr DWORD VERTEX_FVF = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
 
-HMODULE g_systemD3D9 = nullptr;
+HMODULE g_d3d9Module = nullptr;
 Direct3DCreate9Fn g_realCreate9 = nullptr;
 Direct3DCreate9ExFn g_realCreate9Ex = nullptr;
+bool g_loadHookInstalled = false;
 EndSceneFn g_originalEndScene = nullptr;
 std::mutex g_hookMutex;
 void** g_hookedTable = nullptr;
@@ -605,14 +606,21 @@ void Initialize()
     GetModuleFileNameW(nullptr, path, std::size(path));
     std::wstring exe(path);
     g_basePath = exe.substr(0, exe.find_last_of(L"\\/") + 1);
-    wchar_t systemDirectory[MAX_PATH]{};
-    if (!GetSystemDirectoryW(systemDirectory, std::size(systemDirectory)))
-        return;
-    g_systemD3D9 = LoadLibraryW((std::wstring(systemDirectory) + L"\\d3d9.dll").c_str());
-    if (!g_systemD3D9)
-        return;
-    g_realCreate9 = reinterpret_cast<Direct3DCreate9Fn>(GetProcAddress(g_systemD3D9, "Direct3DCreate9"));
-    g_realCreate9Ex = reinterpret_cast<Direct3DCreate9ExFn>(GetProcAddress(g_systemD3D9, "Direct3DCreate9Ex"));
+    if (!g_realCreate9)
+    {
+        wchar_t systemDirectory[MAX_PATH]{};
+        if (GetSystemDirectoryW(systemDirectory, std::size(systemDirectory)))
+        {
+            g_d3d9Module = LoadLibraryW((std::wstring(systemDirectory) + L"\\d3d9.dll").c_str());
+            if (g_d3d9Module)
+            {
+                g_realCreate9 = reinterpret_cast<Direct3DCreate9Fn>(GetProcAddress(g_d3d9Module, "Direct3DCreate9"));
+                g_realCreate9Ex = reinterpret_cast<Direct3DCreate9ExFn>(GetProcAddress(g_d3d9Module, "Direct3DCreate9Ex"));
+            }
+        }
+    }
+    else if (!g_realCreate9Ex && g_d3d9Module)
+        g_realCreate9Ex = reinterpret_cast<Direct3DCreate9ExFn>(GetProcAddress(g_d3d9Module, "Direct3DCreate9Ex"));
     ReloadSettings();
     waterdiag::Configure(g_basePath);
     celestialdiag::Configure(g_basePath);
@@ -637,7 +645,12 @@ void Initialize()
         graphicsActive=GetPrivateProfileIntW(L"Graphics",L"Enabled",1,(g_basePath+L"ModernWoWRenderer.ini").c_str())!=0;
         watereffect::active=distancefog::active=volume::active=weathervisuals::active=graphicsActive;
     }
-    Log("Modern WoW Renderer proxy loaded.");
+    if (g_loadHookInstalled)
+        Log("Modern WoW Renderer wrapped Direct3DCreate9 from the d3d9.dll this process loaded.");
+    else if (g_realCreate9)
+        Log("Modern WoW Renderer proxy loaded from the system Direct3D 9 runtime.");
+    else
+        Log("Modern WoW Renderer failed to resolve Direct3DCreate9.");
     // Device vtable entries remain hooked for the process lifetime.
     HMODULE pinned = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
@@ -663,4 +676,124 @@ extern "C" HRESULT WINAPI Direct3DCreate9Ex(UINT sdkVersion, IDirect3D9Ex** out)
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID)
 {
     return TRUE;
+}
+
+namespace
+{
+constexpr uintptr_t kClientImageBase = 0x00400000;
+constexpr uint32_t kClientTimestamp = 0x4C2452FE;
+constexpr uintptr_t kGetProcAddressSlot = 0x00B2ED98;
+constexpr uintptr_t kGetProcAddressThunk = 0x0041C654;
+
+bool MatchingClient()
+{
+    auto* base = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+    if (reinterpret_cast<uintptr_t>(base) != kClientImageBase)
+        return false;
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000)
+        return false;
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.TimeDateStamp == kClientTimestamp &&
+           nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC && nt->OptionalHeader.ImageBase == kClientImageBase;
+}
+
+void RememberBasePath()
+{
+    if (!g_basePath.empty())
+        return;
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, std::size(path));
+    std::wstring exe(path);
+    const size_t slash = exe.find_last_of(L"\\/");
+    g_basePath = slash == std::wstring::npos ? std::wstring() : exe.substr(0, slash + 1);
+}
+
+void PublishRealCreate(HMODULE module, FARPROC proc)
+{
+    InterlockedCompareExchangePointer(reinterpret_cast<void**>(&g_d3d9Module), module, nullptr);
+    InterlockedCompareExchangePointer(reinterpret_cast<void**>(&g_realCreate9), reinterpret_cast<void*>(proc), nullptr);
+}
+
+FARPROC WINAPI GetProcAddressFilter(HMODULE module, LPCSTR name)
+{
+    FARPROC proc = GetProcAddress(module, name);
+    if (!proc || !name || IS_INTRESOURCE(name))
+        return proc;
+    if (lstrcmpA(name, "Direct3DCreate9") == 0)
+    {
+        HMODULE pinned = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCSTR>(proc), &pinned);
+        PublishRealCreate(module, proc);
+        RememberBasePath();
+        Log("Direct3DCreate9 resolved from the loaded d3d9.dll; wrapping it.");
+        return reinterpret_cast<FARPROC>(&Direct3DCreate9);
+    }
+    if (lstrcmpA(name, "Direct3DCreate9Ex") == 0)
+    {
+        InterlockedCompareExchangePointer(reinterpret_cast<void**>(&g_d3d9Module), module, nullptr);
+        InterlockedCompareExchangePointer(reinterpret_cast<void**>(&g_realCreate9Ex), reinterpret_cast<void*>(proc), nullptr);
+        RememberBasePath();
+        Log("Direct3DCreate9Ex requested: passthrough only, effects unavailable.");
+    }
+    return proc;
+}
+
+void AppendLoadLog(char const* text)
+{
+    wchar_t file[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(nullptr, file, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return;
+    wchar_t* slash = wcsrchr(file, L'\\');
+    if (!slash)
+        slash = wcsrchr(file, L'/');
+    if (!slash)
+        return;
+    const wchar_t name[] = L"ModernWoWRenderer.log";
+    if (static_cast<size_t>(slash - file) + std::size(name) >= MAX_PATH)
+        return;
+    lstrcpyW(slash + 1, name);
+    HANDLE handle = CreateFileW(file, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(handle, text, lstrlenA(text), &written, nullptr);
+    WriteFile(handle, "\r\n", 2, &written, nullptr);
+    CloseHandle(handle);
+}
+
+int InstallLoadHook()
+{
+    if (!MatchingClient())
+        return 0;
+    auto* slot = reinterpret_cast<void**>(kGetProcAddressSlot);
+    void* current = *slot;
+    if (current == reinterpret_cast<void*>(&GetProcAddressFilter))
+        return 1;
+    if (current != reinterpret_cast<void*>(kGetProcAddressThunk))
+        return 0;
+    DWORD previousProtect = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &previousProtect))
+        return 0;
+    void* previous = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(&GetProcAddressFilter),
+                                                       reinterpret_cast<void*>(kGetProcAddressThunk));
+    DWORD ignored = 0;
+    VirtualProtect(slot, sizeof(void*), previousProtect, &ignored);
+    if (previous != reinterpret_cast<void*>(kGetProcAddressThunk))
+        return 0;
+    g_loadHookInstalled = true;
+    return 1;
+}
+}
+
+extern "C" int __cdecl mwr_loader_anchor()
+{
+    RememberBasePath();
+    const int installed = InstallLoadHook();
+    AppendLoadLog(installed ? "Load hook installed. d3d9.dll is not replaced."
+                            : "Load hook not installed. The process is not the matching client, or the GetProcAddress slot is already taken.");
+    return installed;
 }

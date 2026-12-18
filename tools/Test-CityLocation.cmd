@@ -4,7 +4,7 @@ cd /d "%~dp0.."
 if not exist build\city-location-test mkdir build\city-location-test
 cl /nologo /EHsc /std:c++20 /O2 /DWIN32_LEAN_AND_MEAN tools\CityLocationRegression.cpp src\Game\WoWClientContext.cpp /Febuild\city-location-test\CityLocationRegression.exe /Fobuild\city-location-test\ /link user32.lib d3d9.lib bcrypt.lib
 if errorlevel 1 exit /b 1
-copy /y build\Release\d3d9.dll build\city-location-test\d3d9.dll >nul
+copy /y build\Release\ModernWoWRenderer.dll build\city-location-test\ModernWoWRenderer.dll >nul
 if not exist build\city-location-test\data mkdir build\city-location-test\data
 copy /y data\areas.txt build\city-location-test\data\areas.txt >nul
 cd build\city-location-test

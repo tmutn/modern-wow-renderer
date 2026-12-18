@@ -1,6 +1,8 @@
 # Modern WoW Renderer
 
-Modern WoW Renderer is a 32-bit Direct3D 9 proxy (`d3d9.dll`) that adds modern lighting, atmosphere, water, weather, and post-processing effects to the World of Warcraft client used by [Project Ascension](https://ascension.gg/).
+This fork keeps every effect from [Corfirean/modern-wow-renderer](https://github.com/Corfirean/modern-wow-renderer) and changes only how the DLL is loaded. The Ascension client already imports `version.dll`. This build ships `version.dll` and `ModernWoWRenderer.dll`. `d3d9.dll` stays the DXVK or system Direct3D 9 runtime, and the renderer wraps `Direct3DCreate9` from that runtime. Device hooks, shaders, the F7 menu, and the ini files are unchanged.
+
+It targets the 32-bit World of Warcraft client used by [Project Ascension](https://ascension.gg/) and Conquest of Azeroth.
 
 > [!IMPORTANT]
 > This project is developed and tested for the **Ascension client**. It is **not tested with a stock World of Warcraft 3.3.5 client**. The renderer is under active development, so visual glitches, compatibility problems, crashes, and performance regressions may still occur.
@@ -104,16 +106,23 @@ If F7 is locked, unresponsive, or fails to save, open F7 and reproduce the probl
 
 ## Installation
 
-1. Download the newest ZIP from [GitHub Releases](https://github.com/Corfirean/modern-wow-renderer/releases).
-2. Extract its contents into the Ascension client directory, next to the game executable.
-3. Confirm that `d3d9.dll`, `ModernWoWRenderer.ini`, and `GraphicsEffects.ini` are in that directory. Keep the packaged `textures` and `MaterialCache` directories beside them.
-4. Start the client normally. Use `F7` to tune the effects and `F12` after editing `GraphicsEffects.ini` by hand.
+Use this build or another `version.dll` mod, not both. A process loads one `version.dll`.
+
+1. Download the newest ZIP from [GitHub Releases](https://github.com/tmutn/modern-wow-renderer/releases).
+2. Quit the client.
+3. Leave the existing `d3d9.dll` in the client directory. On the Conquest of Azeroth launcher that file is DXVK. Do not replace it with this project.
+4. Remove any other mod's `version.dll` and its companion DLL before copying this build. Keep that mod's ini and data elsewhere if you want to switch back.
+5. Extract `version.dll`, `ModernWoWRenderer.dll`, the ini files, `data`, `MaterialCache`, and `textures` next to the game executable.
+6. Leave the launcher's DXVK setting on. That launcher rewrites or parks `d3d9.dll` when you press Play, and it does not manage `version.dll`. With DXVK off, the client still starts, but it uses Wine's Direct3D 9 instead of DXVK.
+7. Start the client. `F7` opens the menu. `F12` reloads `GraphicsEffects.ini`.
 
 Example layout:
 
 ```text
 Ascension/
-├── d3d9.dll
+├── d3d9.dll                  (DXVK or the system runtime; left in place)
+├── version.dll               (this build)
+├── ModernWoWRenderer.dll
 ├── ModernWoWRenderer.ini
 ├── GraphicsEffects.ini
 ├── MaterialCache/
@@ -123,7 +132,7 @@ Ascension/
     └── weather/
 ```
 
-Remove or rename `d3d9.dll` to disable the proxy completely.
+Remove `version.dll` and `ModernWoWRenderer.dll` to disable the renderer. Leave `d3d9.dll` alone.
 
 ## Configuration
 
@@ -159,7 +168,7 @@ Build from a Visual Studio developer PowerShell:
 msbuild ModernWoWRenderer.sln /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v145
 ```
 
-The installable output is written to `build\Release\`. The post-build step copies both INI files, the local-light manifests, and weather textures alongside `d3d9.dll`.
+The installable output is written to `build\Release\`. The post-build step copies both INI files, the local-light manifests, and weather textures alongside `version.dll` and `ModernWoWRenderer.dll`.
 
 ## Continuous integration and releases
 
@@ -167,7 +176,8 @@ The installable output is written to `build\Release\`. The post-build step copie
 
 Every successful push to `main` also creates a GitHub Release containing an install-ready ZIP with:
 
-- `d3d9.dll`
+- `version.dll`
+- `ModernWoWRenderer.dll`
 - `ModernWoWRenderer.ini`
 - `GraphicsEffects.ini`
 - `EnvironmentProfiles.ini` (location verification and environment configuration)
@@ -190,7 +200,8 @@ The tests cover fog-field coverage and motion, weather continuity, held-light li
 ## Project structure
 
 ```text
-ModernWoWRenderer.cpp        D3D9 proxy exports, hook dispatch, and frame orchestration
+ModernWoWRenderer.cpp        D3D9 wrapper, device hooks, and frame orchestration
+proxy/version_proxy.cpp      version.dll forwarder that loads the renderer
 VolumeIntegration.h         Atmosphere and volumetric composition
 WeatherVisuals.h            Native precipitation and continuity rendering
 WaterEffect.h               Water replacement and shading
@@ -207,7 +218,7 @@ tools/                      Offline regression and shader validation tools
 Screenshots/                README gallery source images
 ```
 
-The proxy loads the system Direct3D 9 runtime, forwards the normal API, observes Ascension's render state, and injects its passes before the user interface. It does not replace game data files or network behavior.
+`version.dll` forwards the version APIs to the Windows `version.dll` in the system directory and calls `mwr_loader_anchor`. On the matching 3.3.5a client (loaded at `0x00400000`, timestamp `0x4C2452FE`), the anchor replaces the client's GetProcAddress slot only while that slot still holds the original thunk `0x0041C654`. When the client resolves `Direct3DCreate9` from the `d3d9.dll` it loaded, the filter returns this renderer's wrapper and keeps that module's real entry point. `CreateDevice` then installs the same device hooks as before, so atmosphere, fog, water, reflections, weather, local lights, native-shadow softness, post, and the F7 menu all run on top of DXVK. `Direct3DCreate9Ex` is not wrapped. A different executable, or a slot that already points somewhere else, is left unchanged. The renderer does not replace game data files or network behavior.
 
 ## Reporting bugs
 

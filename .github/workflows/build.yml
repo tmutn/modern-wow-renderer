@@ -67,7 +67,8 @@ jobs:
         run: |
           $dir = "build\${{ matrix.configuration }}"
           $required = @(
-            "$dir\d3d9.dll",
+            "$dir\version.dll",
+            "$dir\ModernWoWRenderer.dll",
             "$dir\ModernWoWRenderer.ini",
             "$dir\GraphicsEffects.ini",
             "$dir\EnvironmentProfiles.ini",
@@ -81,6 +82,10 @@ jobs:
             Write-Host "OK: $file"
           }
 
+          if (Test-Path -LiteralPath "$dir\d3d9.dll") {
+            throw "This build must not ship d3d9.dll. DXVK keeps that name."
+          }
+
       - name: Prepare release package
         if: matrix.configuration == 'Release'
         shell: pwsh
@@ -89,7 +94,8 @@ jobs:
           $package = "package"
           New-Item -ItemType Directory -Force -Path $package | Out-Null
 
-          Copy-Item "$source\d3d9.dll" $package
+          Copy-Item "$source\version.dll" $package
+          Copy-Item "$source\ModernWoWRenderer.dll" $package
           Copy-Item "$source\ModernWoWRenderer.ini" $package
           Copy-Item "$source\GraphicsEffects.ini" $package
           Copy-Item "$source\EnvironmentProfiles.ini" $package

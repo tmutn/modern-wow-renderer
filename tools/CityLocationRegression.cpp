@@ -18,7 +18,7 @@ int main() {
         <<"\nMapRva="<<(uintptr_t(&mapId)-client.base)<<"\nZoneRva="<<(uintptr_t(&zoneId)-client.base)
         <<"\nAreaRva="<<(uintptr_t(&areaId)-client.base)<<"\nVerifiedInWorld=1\n";config.close();
     std::ofstream settings("ModernWoWRenderer.ini");settings<<"[Graphics]\nUnifiedToggle=1\nEnabled=1\n[Volume]\nEnabled=1\n";settings.close();
-    HMODULE dll=LoadLibraryW(L".\\d3d9.dll");if(!dll)return 3;
+    HMODULE dll=LoadLibraryW(L".\\ModernWoWRenderer.dll");if(!dll)return 3;
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(GetProcAddress(dll,"Direct3DCreate9"));
     ComPtr<IDirect3D9> api;api.Attach(create(D3D_SDK_VERSION));
     HWND window=CreateWindowW(L"STATIC",L"City location regression",WS_OVERLAPPEDWINDOW,0,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
