@@ -53,6 +53,7 @@ namespace renderer
     {
         m_nativeLights.clear();
         m_attached.clear();
+        m_gluedViews.clear();
         m_smoothed.clear();
         m_selected.clear();
         m_selectionSignature = 0;
@@ -207,17 +208,35 @@ namespace renderer
         // Particle batches can contain several torches. Never average the
         // whole batch into a phantom emitter halfway between real flames.
         for(const Vec3& view:centers){
+        if(Length(view)<2.5f)continue;
         Vec3 world=f.cameraPosition+Vec3{f.inverseView.m[0][0],f.inverseView.m[0][1],f.inverseView.m[0][2]}*view.x+
             Vec3{f.inverseView.m[1][0],f.inverseView.m[1][1],f.inverseView.m[1][2]}*view.y+
             Vec3{f.inverseView.m[2][0],f.inverseView.m[2][1],f.inverseView.m[2][2]}*view.z;
         if(!std::isfinite(Length(world))||Length(world-f.cameraPosition)>120)continue;
         ULONGLONG now=GetTickCount64();
+        std::erase_if(m_gluedViews,[&](const GluedView& g){return now-g.seen>5000;});
+        if(std::any_of(m_gluedViews.begin(),m_gluedViews.end(),[&](const GluedView& g){return Length(g.view-view)<1.25f;}))continue;
+        auto tracksCamera=std::find_if(m_attached.begin(),m_attached.end(),[&](const AttachedEmitter& e){
+            return Length(e.lastView-view)<0.75f&&Length(f.cameraPosition-e.lastCamera)>0.35f;});
+        if(tracksCamera!=m_attached.end()){
+            if(m_gluedViews.size()<24)m_gluedViews.push_back({view,now});
+            m_attached.erase(tracksCamera);
+            continue;
+        }
         auto found=std::find_if(m_attached.begin(),m_attached.end(),[&](const AttachedEmitter& e){return now-e.seen<kAttachedLifetimeMs&&Length(e.light.position-world)<1.5f;});
-        if(found!=m_attached.end()){found->light.position=world;found->seen=now;continue;}
+        if(found!=m_attached.end()){
+            const Vec3 camDelta=f.cameraPosition-found->lastCamera;
+            const Vec3 worldDelta=world-found->light.position;
+            if(Length(camDelta)>0.35f&&Length(worldDelta-camDelta)<0.9f){
+                if(m_gluedViews.size()<24)m_gluedViews.push_back({view,now});
+                m_attached.erase(found);
+                continue;
+            }
+            found->light.position=world;found->lastCamera=f.cameraPosition;found->lastView=view;found->seen=now;continue;}
         if(m_attached.size()>=64)return;
         LocalLightSource light;light.stableId=0x544f524300000000ull|m_nextAttachedId++;light.position=world;
         light.color={1.f,.52f,.16f};light.radius=10;light.intensity=1.8f;
-        light.flags=LocalLightPoint|LocalLightAttached|LocalLightVolumetric;m_attached.push_back({light,now});
+        light.flags=LocalLightPoint|LocalLightAttached|LocalLightVolumetric;m_attached.push_back({light,now,f.cameraPosition,view});
         Log("Captured attached flame emitter id="+std::to_string(light.stableId));
         }
     }

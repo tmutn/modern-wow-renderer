@@ -80,8 +80,10 @@ namespace renderer
         std::unordered_map<DWORD, NativeSlot> m_nativeLights;
         std::unordered_map<uint64_t, LocalLightSource> m_smoothed;
         std::vector<LocalLightSource> m_manifestLights;
-        struct AttachedEmitter { LocalLightSource light; ULONGLONG seen; };
+        struct AttachedEmitter { LocalLightSource light; ULONGLONG seen; Vec3 lastCamera; Vec3 lastView; };
+        struct GluedView { Vec3 view; ULONGLONG seen; };
         std::vector<AttachedEmitter> m_attached;
+        std::vector<GluedView> m_gluedViews;
         uint64_t m_nextAttachedId = 1;
         std::vector<LocalLightSource> m_selected;
         bool m_enabled = true;
